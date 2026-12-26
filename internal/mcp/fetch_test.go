@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wgpsec/context1337/internal/auth"
+	"github.com/wgpsec/context1337/internal/search"
 )
 
 func writeFetchFixtureFiles(t *testing.T, svc *Service) {
@@ -243,6 +244,57 @@ func TestFetch_UnauthorizedSourceIsNotFound(t *testing.T) {
 	_, err := svc.Fetch(ctx, FetchInput{ID: "absec://team/dict/Auth%2Fpassword%2FTop100.txt"})
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("err = %v, want not found", err)
+	}
+}
+
+func TestFetch_CustomDictAndPayloadReadFromBody(t *testing.T) {
+	svc := setupUnifiedTest(t)
+	ctx := context.Background()
+	if err := search.InsertResource(svc.DB, search.Resource{
+		Type: "dict", Name: "custom-dict-test", Source: "custom",
+		Description: "custom dict body", Body: "alpha\nbeta\ngamma\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := search.InsertResource(svc.DB, search.Resource{
+		Type: "payload", Name: "custom-payload-test", Source: "custom",
+		Description: "custom payload body", Body: "one\ntwo\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	anyDict, err := svc.Fetch(ctx, FetchInput{ID: "absec://custom/dict/custom-dict-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dict := anyDict.(*FetchFileResult)
+	if dict.Type != "dict" || dict.TotalLines != 3 || dict.ReturnedLines != 3 || dict.Content != "alpha\nbeta\ngamma" {
+		t.Fatalf("custom dict = %+v, want 3 body lines", dict)
+	}
+	anyPage, err := svc.Fetch(ctx, FetchInput{ID: "absec://custom/dict/custom-dict-test", Offset: 1, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := anyPage.(*FetchFileResult)
+	if page.Offset != 1 || page.Limit != 1 || page.ReturnedLines != 1 || page.Content != "beta" {
+		t.Fatalf("custom dict page = %+v, want beta", page)
+	}
+	anyFiltered, err := svc.Fetch(ctx, FetchInput{ID: "absec://custom/dict/custom-dict-test", Pattern: "^b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered := anyFiltered.(*FetchFilteredFileResult)
+	if filtered.TotalMatches != 1 || filtered.ReturnedMatches != 1 || filtered.Matches[0].Line != 2 || filtered.Matches[0].Content != "beta" {
+		t.Fatalf("custom dict filtered = %+v, want line 2 beta", filtered)
+	}
+
+	anyPayload, err := svc.Fetch(ctx, FetchInput{ID: "absec://custom/payload/custom-payload-test", Filter: "TWO"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := anyPayload.(*FetchFilteredFileResult)
+	if payload.Type != "payload" || payload.TotalLines != 2 || payload.TotalMatches != 1 || payload.Matches[0].Line != 2 {
+		t.Fatalf("custom payload = %+v, want case-insensitive line 2 match", payload)
 	}
 }
 

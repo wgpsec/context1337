@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/wgpsec/context1337/internal/auth"
 	"github.com/wgpsec/context1337/internal/search"
 )
 
@@ -82,7 +83,7 @@ func (s *Service) Fetch(ctx context.Context, in FetchInput) (any, error) {
 	if in.ID == "" {
 		return nil, fmt.Errorf("id is required; use search_security to get a stable resource id")
 	}
-	_, idType, _, err := search.ParseStableID(in.ID)
+	idSource, idType, _, err := search.ParseStableID(in.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,10 +126,6 @@ func (s *Service) Fetch(ctx context.Context, in FetchInput) (any, error) {
 				return nil, fmt.Errorf("invalid pattern: %w", err)
 			}
 		}
-		id, typ, path, absPath, err := s.resolveFileResource(ctx, GetFileInput{ID: in.ID})
-		if err != nil {
-			return nil, err
-		}
 		if in.Offset < 0 {
 			in.Offset = 0
 		}
@@ -138,8 +135,28 @@ func (s *Service) Fetch(ctx context.Context, in FetchInput) (any, error) {
 		if in.Limit > fetchFileMaxLimit {
 			in.Limit = fetchFileMaxLimit
 		}
+		var source lineSource
+		var id, typ, path string
+		if idSource == "custom" {
+			r, err := search.GetByStableID(s.DB, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			if r == nil || !auth.FromContext(ctx).AllowsSource(r.Source) {
+				return nil, fmt.Errorf("resource id %q not found", in.ID)
+			}
+			id, typ, path = search.StableID(*r), r.Type, r.Name
+			source = contentLineSource(r.Body)
+		} else {
+			resolvedID, resolvedType, resolvedPath, absPath, err := s.resolveFileResource(ctx, GetFileInput{ID: in.ID})
+			if err != nil {
+				return nil, err
+			}
+			id, typ, path = resolvedID, resolvedType, resolvedPath
+			source = fileLineSource(absPath)
+		}
 		if in.Filter != "" || pattern != nil {
-			result, err := fetchFilteredFile(absPath, id, path, typ, in.Filter, pattern, in.Offset, in.Limit)
+			result, err := fetchFilteredSource(source, id, path, typ, in.Filter, pattern, in.Offset, in.Limit)
 			if err != nil {
 				return nil, err
 			}
@@ -148,7 +165,7 @@ func (s *Service) Fetch(ctx context.Context, in FetchInput) (any, error) {
 			}
 			return result, nil
 		}
-		result, err := fetchPlainFile(absPath, id, path, typ, in.Offset, in.Limit)
+		result, err := fetchPlainSource(source, id, path, typ, in.Offset, in.Limit)
 		if err != nil {
 			return nil, err
 		}
@@ -162,9 +179,23 @@ func (s *Service) Fetch(ctx context.Context, in FetchInput) (any, error) {
 	}
 }
 
-func fetchPlainFile(absPath, id, path, typ string, offset, limit int) (*FetchFileResult, error) {
+type lineSource func(visit func(lineNo int, line string)) (int, error)
+
+func fileLineSource(absPath string) lineSource {
+	return func(visit func(lineNo int, line string)) (int, error) {
+		return readResourceLines(absPath, visit)
+	}
+}
+
+func contentLineSource(content string) lineSource {
+	return func(visit func(lineNo int, line string)) (int, error) {
+		return readContentLines(content, visit), nil
+	}
+}
+
+func fetchPlainSource(source lineSource, id, path, typ string, offset, limit int) (*FetchFileResult, error) {
 	lines := make([]string, 0, limit)
-	total, err := readResourceLines(absPath, func(lineNo int, line string) {
+	total, err := source(func(lineNo int, line string) {
 		if lineNo <= offset {
 			return
 		}
@@ -187,11 +218,11 @@ func fetchPlainFile(absPath, id, path, typ string, offset, limit int) (*FetchFil
 	}, nil
 }
 
-func fetchFilteredFile(absPath, id, path, typ, filter string, pattern *regexp.Regexp, offset, limit int) (*FetchFilteredFileResult, error) {
+func fetchFilteredSource(source lineSource, id, path, typ, filter string, pattern *regexp.Regexp, offset, limit int) (*FetchFilteredFileResult, error) {
 	matches := make([]FileMatch, 0)
 	lowerFilter := strings.ToLower(filter)
 	totalMatches := 0
-	totalLines, err := readResourceLines(absPath, func(lineNo int, line string) {
+	totalLines, err := source(func(lineNo int, line string) {
 		matched := false
 		if pattern != nil {
 			matched = pattern.MatchString(line)
@@ -221,6 +252,26 @@ func fetchFilteredFile(absPath, id, path, typ, filter string, pattern *regexp.Re
 		Matches: matches, ReturnedMatches: len(matches),
 		NextOffset: next,
 	}, nil
+}
+
+// readContentLines makes an in-memory custom resource body behave like a file
+// for offset/limit/filter pagination. It matches readResourceLines' line
+// counting: a trailing newline does not create an extra empty line, while an
+// empty body has zero lines.
+func readContentLines(content string, visit func(lineNo int, line string)) int {
+	if content == "" {
+		return 0
+	}
+	rawLines := strings.Split(content, "\n")
+	if strings.HasSuffix(content, "\n") {
+		rawLines = rawLines[:len(rawLines)-1]
+	}
+	lineNo := 0
+	for _, raw := range rawLines {
+		lineNo++
+		visit(lineNo, strings.TrimSuffix(raw, "\r"))
+	}
+	return lineNo
 }
 
 // readResourceLines streams a resource file without Scanner's default 64K

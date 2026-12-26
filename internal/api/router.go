@@ -68,6 +68,7 @@ func NewRouter(db *sql.DB, dataDir string, store *auth.Store, mcpHandler http.Ha
 	mux.HandleFunc("GET /api/health", handleHealth(db))
 	mux.HandleFunc("GET /api/stats", handleStats(db))
 	mux.HandleFunc("GET /api/resources", handleListResources(db))
+	mux.HandleFunc("GET /api/resources/{id}", handleGetResource(db))
 	mux.HandleFunc("POST /api/resources", handleCreateResource(db))
 	mux.HandleFunc("PUT /api/resources/batch-toggle", handleBatchToggle(db))
 	mux.HandleFunc("PUT /api/resources/{id}", handleUpdateResource(db))

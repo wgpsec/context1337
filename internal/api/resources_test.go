@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/wgpsec/context1337/internal/search"
@@ -377,5 +378,24 @@ func TestResourceEndpointsExposeStableIDAlongsideNumericID(t *testing.T) {
 	}
 	if len(searched.Items) != 1 || searched.Items[0].StableID != wantStableID {
 		t.Fatalf("searched items = %+v, want stable_id %q", searched.Items, wantStableID)
+	}
+
+	// REST detail branch now exists for regular read keys.
+	req = httptest.NewRequest(http.MethodGet, "/api/resources/"+strconv.Itoa(item.ID), nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		ID       int    `json:"id"`
+		StableID string `json:"stable_id"`
+		Body     string `json:"body"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.ID != item.ID || detail.StableID != wantStableID || detail.Body != wantResource.Body {
+		t.Fatalf("detail = %+v, want stable_id %q and body %q", detail, wantStableID, wantResource.Body)
 	}
 }

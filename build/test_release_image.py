@@ -325,6 +325,9 @@ class ReleaseImageContractTest(unittest.TestCase):
 
         detail = self._call_tool("fetch_security", {"id": stable_id})
         self.assertEqual(detail.get("id"), stable_id, detail)
+        rest_detail = self._get_json(f"/api/resources/{item['id']}")
+        self.assertEqual(rest_detail.get("stable_id"), stable_id, rest_detail)
+        self.assertTrue(rest_detail.get("body"), rest_detail)
 
         searched = self._get_json("/api/resources?type=skill&q=sql+injection&limit=5")
         self.assertGreater(searched.get("total", 0), 0, searched)

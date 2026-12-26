@@ -174,11 +174,11 @@ ID 格式是 `absec://{source}/{type}/{name}`：`builtin` 是 AboutSecurity 主�
 
 实际用法是「先搜再取」：把 `items[i].id` 传给 `fetch_security`。如果手写的 ID 返回 `resource id "..." not found`，回到搜索结果，不要靠猜拼写。
 
-直接走 REST 的话要注意：`GET /api/resources?q=...&type=...` 返回的 `id` 是内部行号（整数，供启停和管理接口使用），不是稳定 ID；稳定 ID 需要由 `source`、`type` 和 URL 编码后的 `name` 拼出来：
+直接走 REST 时，`GET /api/resources`（列表和 `?q=` 搜索分支）会同时返回内部数字行号 `id`（供启停/编辑/删除使用）和服务端生成的稳定 `stable_id`（`absec://...`，编码与 MCP `fetch_security` 完全一致）：
 
 ```bash
 curl -s 'http://localhost:1337/api/resources?q=top100&type=dict' \
-  | jq -r '.items[] | "absec://\(.source)/\(.type)/\(.name | @uri)"'
+  | jq -r '.items[] | .stable_id'
 ```
 
 ## 可用 MCP 工具
@@ -190,7 +190,7 @@ curl -s 'http://localhost:1337/api/resources?q=top100&type=dict' \
 | 工具 | 说明 |
 |------|------|
 | `search_security` | 发现层：搜索或列出所有资源类型（skill、dict、payload、vuln），结果包含稳定 `id`。支持 `type`、`category`、`severity`、`product`，以及精确来源过滤 `sources` / `exclude_sources`（`builtin｜team｜nuclei｜custom`；显式 `builtin` 不包含 `nuclei`）。lite 默认返回 20 条（最多 100）。`no_match` 时服务端按确定性顺序尝试中文拼音和最多一次语料验证的 focused retry，返回 `resolution.effective_query` / `dropped_terms` 以及 `fallback_attempted` / `fallback_reason`；真实语料缺口仍返回 `no_match` 和 `retry_queries` / `retry_guidance`。 |
-| `fetch_security` | 按稳定 `id` 读取任意 skill / vuln / dict / payload，服务端按类型自动路由。skill：`depth=metadata｜summary｜full`（默认 `summary`），`ref_offset` / `ref_limit`（默认 3，最大 20）。vuln：`depth=brief｜full`（默认 `brief`）。dict/payload：`offset` / `limit`（默认 300 行，最大 1000），支持大小写不敏感字面 `filter` 或 Go RE2 `pattern`（互斥）。lite 响应使用 96 KiB 软预算：超大的列表/行/引用页会返回 `truncated: true` 与 `next_offset` / `next_ref_offset`；仍保留显式 `depth=full` 与 150 KB 硬上限。 |
+| `fetch_security` | 按稳定 `id` 读取任意 skill / vuln / dict / payload，服务端按类型自动路由。skill：`depth=metadata｜summary｜full`（默认 `summary`），`ref_offset` / `ref_limit`（默认 3，最大 20）。vuln：`depth=brief｜full`（默认 `brief`）。dict/payload：`offset` / `limit`（默认 300 行，最大 1000），支持大小写不敏感字面 `filter` 或 Go RE2 `pattern`（互斥）；`builtin`/`team` 的字典/payload 读取文件，`custom` 字典/payload 读取存储的 `body` 行。lite 响应使用 96 KiB 软预算：超大的列表/行/引用页会返回 `truncated: true` 与 `next_offset` / `next_ref_offset`；仍保留显式 `depth=full` 与 150 KB 硬上限。 |
 
 lite 搜索响应会返回 `search_version: "security-concepts-v7"`。
 
@@ -238,6 +238,7 @@ lite 搜索响应会返回 `search_version: "security-concepts-v7"`。
 | `GET /api/stats` | 需认证；资源统计（仅已授权 source）。默认按类型/来源统计已启用资源；`?group=category` 改为按类型/类目分桶（保留空类目桶）并回带 `"group":"category"`；`?enabled=true\|false\|all` 覆盖默认的仅启用过滤 |
 | `GET /api/usage` | MCP 使用与搜索关键词聚合（仅 write 密钥；关闭认证时禁用） |
 | `GET /api/resources` | 分页列表（仅已授权 source，含 disabled）。每条资源同时返回数字 `id`（供 toggle/编辑/删除）和稳定 `stable_id`（`absec://{source}/{type}/{name}`，可直接传给 MCP `fetch_security`）；带 `q=` 的搜索分支同样返回 `stable_id` |
+| `GET /api/resources/{id}` | 通过数字行号 `id` 获取资源详情（需 `read` 及对应 source 授权；返回 `body`、`metadata`、`stable_id`） |
 | `POST /api/resources` | 创建自定义资源（需要 write 且含 `custom`；source 强制为 custom） |
 | `PUT /api/resources/{id}` | 编辑自定义资源（需要 write 且含 `custom`，否则 403） |
 | `DELETE /api/resources/{id}` | 删除自定义资源（需要 write 且含 `custom`，否则 403） |
