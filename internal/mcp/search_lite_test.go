@@ -201,6 +201,39 @@ func TestSearch_AutoRetryRespectsSources(t *testing.T) {
 	}
 }
 
+func TestSearch_AutoRetryPrefersCandidateThatKeepsRecognizedTopic(t *testing.T) {
+	svc := setupUnifiedTest(t)
+	if err := search.InsertResource(svc.DB, search.Resource{
+		Type: "skill", Name: "filler-only", Source: "builtin",
+		Tags: "怎么,利用", Description: "怎么 利用", Body: "怎么 利用",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := search.InsertResource(svc.DB, search.Resource{
+		Type: "skill", Name: "sql-use", Source: "builtin",
+		Tags: "sql注入,利用", Description: "sql注入 利用", Body: "sql注入 利用",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.searchSecurityLite(context.Background(), SearchInput{
+		Query: "sql注入 怎么 利用", Type: "skill",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "matched" || result.Resolution == nil || result.Resolution.Mode != "focused_retry" {
+		t.Fatalf("result = %#v, want focused retry match", result)
+	}
+	if !strings.Contains(result.Resolution.EffectiveQuery, "sql注入") {
+		t.Fatalf("effective query = %q, dropped the recognized topic", result.Resolution.EffectiveQuery)
+	}
+	for _, term := range result.Resolution.DroppedTerms {
+		if term == "sql注入" {
+			t.Fatalf("dropped_terms = %v, must not drop the recognized topic", result.Resolution.DroppedTerms)
+		}
+	}
+}
+
 func TestSearch_AutoRetryDisabledOnLaterPages(t *testing.T) {
 	svc := setupUnifiedTest(t)
 	result, err := svc.searchSecurityLite(context.Background(), SearchInput{

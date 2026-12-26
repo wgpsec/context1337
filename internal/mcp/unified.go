@@ -564,7 +564,7 @@ func (s *Service) search(ctx context.Context, in SearchInput, autoFocusedRetry b
 					}
 				}
 				if autoFocusedRetry && len(retries) > 0 && in.Offset == 0 {
-					retry := retries[0]
+					retry := selectAutoRetryCandidate(plan, retries)
 					retryResults, _, retryErr := search.Search(s.DB, search.SearchQuery{
 						Query: retry.Query, Type: in.Type, Category: in.Category,
 						Sources: effectiveSources, Severity: in.Severity, Product: in.Product,
@@ -637,6 +637,36 @@ func (s *Service) search(ctx context.Context, in SearchInput, autoFocusedRetry b
 		Status:        status,
 		Total:         result.Total, Offset: in.Offset, Limit: in.Limit, Items: items,
 	}, nil
+}
+
+// selectAutoRetryCandidate keeps the automatic retry aligned with what the
+// caller asked about: among verified retry queries, prefer one that does not
+// drop any recognized identity or topic group. The suggestion list itself is
+// ordered rarest-first (useful when a caller picks one), but auto-executing
+// that order can drop the only topic when filler words happen to appear in a
+// document together; only fall back to that order when every candidate drops a
+// recognized concept (e.g. a multi-topic query whose subjects don't co-occur).
+func selectAutoRetryCandidate(plan search.QueryPlan, retries []search.FocusedRetryQuery) search.FocusedRetryQuery {
+	for _, retry := range retries {
+		dropped := make(map[string]struct{}, len(retry.DroppedTerms))
+		for _, term := range retry.DroppedTerms {
+			dropped[term] = struct{}{}
+		}
+		dropsConcept := false
+		for _, group := range plan.Groups {
+			if group.Role != search.ConceptRoleIdentity && group.Role != search.ConceptRoleTopic {
+				continue
+			}
+			if _, ok := dropped[group.Original]; ok {
+				dropsConcept = true
+				break
+			}
+		}
+		if !dropsConcept {
+			return retry
+		}
+	}
+	return retries[0]
 }
 
 // --- get ---
