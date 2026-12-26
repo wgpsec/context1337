@@ -316,3 +316,66 @@ func TestListResourcesFiltersVulnsByNormalizedProductAndSeverity(t *testing.T) {
 		t.Errorf("query+filters = %+v, want only CVE-2021-44228", searched)
 	}
 }
+
+func TestResourceEndpointsExposeStableIDAlongsideNumericID(t *testing.T) {
+	db, err := storage.OpenDB(filepath.Join(t.TempDir(), "stable-id.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	wantResource := search.Resource{
+		Type: "skill", Name: "nested/space name", Source: "team",
+		Description: "stableidmarker searchable resource", Body: "stableidmarker body",
+	}
+	if err := search.InsertResource(db, wantResource); err != nil {
+		t.Fatal(err)
+	}
+	wantStableID := search.StableID(wantResource)
+	router := NewRouter(db, t.TempDir(), nil, nil, "")
+
+	type resourceItem struct {
+		ID       int    `json:"id"`
+		StableID string `json:"stable_id"`
+		Name     string `json:"name"`
+		Source   string `json:"source"`
+	}
+
+	// Plain list branch.
+	req := httptest.NewRequest(http.MethodGet, "/api/resources?type=skill", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var listed struct {
+		Items []resourceItem `json:"items"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Items) != 1 {
+		t.Fatalf("listed items = %+v, want 1", listed.Items)
+	}
+	item := listed.Items[0]
+	if item.ID == 0 || item.StableID != wantStableID {
+		t.Fatalf("listed item = %+v, want numeric id and stable_id %q", item, wantStableID)
+	}
+
+	// Full-text search branch.
+	req = httptest.NewRequest(http.MethodGet, "/api/resources?type=skill&q=stableidmarker", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var searched struct {
+		Items []resourceItem `json:"items"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&searched); err != nil {
+		t.Fatal(err)
+	}
+	if len(searched.Items) != 1 || searched.Items[0].StableID != wantStableID {
+		t.Fatalf("searched items = %+v, want stable_id %q", searched.Items, wantStableID)
+	}
+}

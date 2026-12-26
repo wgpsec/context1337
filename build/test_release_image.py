@@ -315,6 +315,26 @@ class ReleaseImageContractTest(unittest.TestCase):
         self.assertIn("# Nuclei Template", json.dumps(detail))
         self.assertIn("```yaml", json.dumps(detail))
 
+    def test_rest_resource_lists_expose_stable_ids_usable_by_fetch_security(self):
+        listed = self._get_json("/api/resources?type=skill&limit=5")
+        self.assertGreater(listed.get("total", 0), 0, listed)
+        item = listed["items"][0]
+        self.assertIsInstance(item.get("id"), int, item)
+        stable_id = item.get("stable_id", "")
+        self.assertTrue(stable_id.startswith("absec://"), item)
+
+        detail = self._call_tool("fetch_security", {"id": stable_id})
+        self.assertEqual(detail.get("id"), stable_id, detail)
+
+        searched = self._get_json("/api/resources?type=skill&q=sql+injection&limit=5")
+        self.assertGreater(searched.get("total", 0), 0, searched)
+        for search_item in searched["items"]:
+            self.assertTrue(
+                str(search_item.get("stable_id", "")).startswith("absec://"),
+                search_item,
+            )
+        self._call_tool("fetch_security", {"id": searched["items"][0]["stable_id"]})
+
     def test_release_reports_version_and_security_concepts_v7(self):
         initialize, result = self._search_security("360", "vuln")
 

@@ -53,7 +53,8 @@ func handleListResources(db *sql.DB) http.HandlerFunc {
 			items := make([]map[string]interface{}, 0, len(results))
 			for _, result := range results {
 				items = append(items, map[string]interface{}{
-					"id": result.ID, "type": result.Type, "name": result.Name,
+					"id": result.ID, "stable_id": search.StableID(result.Resource),
+					"type": result.Type, "name": result.Name,
 					"category": result.Category, "source": result.Source,
 					"description": result.Description, "tags": result.Tags,
 					"enabled": result.Enabled,
@@ -148,7 +149,9 @@ func handleListResources(db *sql.DB) http.HandlerFunc {
 				continue
 			}
 			items = append(items, map[string]interface{}{
-				"id": id, "type": typ, "name": name, "category": category,
+				"id":        id,
+				"stable_id": search.StableID(search.Resource{Source: source, Type: typ, Name: name}),
+				"type":      typ, "name": name, "category": category,
 				"source": source, "description": description, "tags": tags, "enabled": enabled == 1,
 				"origin": origin, "format": format, "vuln_type": vulnType, "target_domain": targetDomain,
 			})
@@ -179,7 +182,9 @@ func handleGetResource(db *sql.DB) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"id": itemID, "type": typ, "name": name, "category": category,
+			"id":        itemID,
+			"stable_id": search.StableID(search.Resource{Source: source, Type: typ, Name: name}),
+			"type":      typ, "name": name, "category": category,
 			"source": source, "description": description, "tags": tags,
 			"body": body, "metadata": metadata, "enabled": enabled == 1,
 			"origin": origin, "format": format, "vuln_type": vulnType, "target_domain": targetDomain,

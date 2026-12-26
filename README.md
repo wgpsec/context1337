@@ -232,7 +232,7 @@ Lite search responses report `search_version: "security-concepts-v7"`.
 | `GET /api/health` | Authenticated health + enabled resource counts for granted sources |
 | `GET /api/stats` | Resource statistics (granted sources only). Default: enabled resources by type/source. `?group=category` buckets by type/category instead (empty category kept) and echoes `"group":"category"`; `?enabled=true\|false\|all` overrides the default enabled-only filter |
 | `GET /api/usage` | MCP usage and search-query aggregates (write keys only; disabled when auth is off) |
-| `GET /api/resources` | List resources with pagination and filters (granted sources; includes disabled) |
+| `GET /api/resources` | List resources with pagination and filters (granted sources; includes disabled). Each item returns both numeric `id` (for toggle/edit/delete) and stable `stable_id` (`absec://{source}/{type}/{name}`, usable with MCP `fetch_security`); the `?q=` search branch returns the same `stable_id` field |
 | `POST /api/resources` | Create custom resource (write + `custom`; source forced to "custom") |
 | `PUT /api/resources/{id}` | Update custom resource (write + `custom`; 403 otherwise) |
 | `DELETE /api/resources/{id}` | Delete custom resource (write + `custom`; 403 otherwise) |

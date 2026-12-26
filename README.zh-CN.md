@@ -237,7 +237,7 @@ lite 搜索响应会返回 `search_version: "security-concepts-v7"`。
 | `GET /api/health` | 需认证；按已授权 source 返回已启用资源计数 |
 | `GET /api/stats` | 需认证；资源统计（仅已授权 source）。默认按类型/来源统计已启用资源；`?group=category` 改为按类型/类目分桶（保留空类目桶）并回带 `"group":"category"`；`?enabled=true\|false\|all` 覆盖默认的仅启用过滤 |
 | `GET /api/usage` | MCP 使用与搜索关键词聚合（仅 write 密钥；关闭认证时禁用） |
-| `GET /api/resources` | 分页列表（仅已授权 source，含 disabled） |
+| `GET /api/resources` | 分页列表（仅已授权 source，含 disabled）。每条资源同时返回数字 `id`（供 toggle/编辑/删除）和稳定 `stable_id`（`absec://{source}/{type}/{name}`，可直接传给 MCP `fetch_security`）；带 `q=` 的搜索分支同样返回 `stable_id` |
 | `POST /api/resources` | 创建自定义资源（需要 write 且含 `custom`；source 强制为 custom） |
 | `PUT /api/resources/{id}` | 编辑自定义资源（需要 write 且含 `custom`，否则 403） |
 | `DELETE /api/resources/{id}` | 删除自定义资源（需要 write 且含 `custom`，否则 403） |
