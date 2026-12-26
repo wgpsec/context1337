@@ -109,14 +109,6 @@ func InitRuntime(cfg LoaderConfig) (*sql.DB, error) {
 	return db, nil
 }
 
-// insertResource inserts a resource directly via SQL, avoiding an import cycle
-// with the search package. The resources table keeps the RAW text for display;
-// the FTS index gets pre-tokenized text (jieba-equivalent) so unicode61 can
-// match CJK. Keeping the two apart is why detail views return readable content.
-func insertResource(db *sql.DB, typ, name, source, filePath, category, tags, description, body string) error {
-	return insertResourceWithMeta(db, typ, name, source, filePath, category, tags, description, body, "")
-}
-
 // insertResourceWithMeta inserts a resource with a metadata JSON blob.
 func insertResourceWithMeta(db *sql.DB, typ, name, source, filePath, category, tags, description, body, metadata string) error {
 	return insertResourceWithFacets(db, typ, name, source, filePath, category, tags, description, body, metadata, "", "", "", "")
