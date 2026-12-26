@@ -95,7 +95,7 @@ func (s *Service) resolveFileResource(ctx context.Context, in GetFileInput) (id,
 		return "", "", "", "", fmt.Errorf("resource id %q not found", in.ID)
 	}
 	if r.Type != "dict" && r.Type != "payload" {
-		return "", "", "", "", fmt.Errorf("resource id %q resolves to type=%s; use get_security_detail for security details", in.ID, r.Type)
+		return "", "", "", "", fmt.Errorf("resource id %q resolves to type=%s; use fetch_security for security details", in.ID, r.Type)
 	}
 
 	baseDir, err := fileBaseDir(r.Type)

@@ -11,6 +11,7 @@ const SearchQueryCapacity = 10_000
 
 var allowedTools = map[string]struct{}{
 	"search_security":     {},
+	"fetch_security":      {},
 	"get_security_detail": {},
 	"read_security_file":  {},
 	"search_skill":        {},
@@ -69,6 +70,7 @@ type SearchMetrics struct {
 	ZeroResultTotal         uint64              `json:"zero_result_total"`
 	RejectedComplexityTotal uint64              `json:"rejected_complexity_total"`
 	TransliteratedTotal     uint64              `json:"transliterated_total"`
+	AutoRetryTotal          uint64              `json:"auto_retry_total"`
 	ErrorTotal              uint64              `json:"error_total"`
 	ResultCount             map[string]uint64   `json:"result_count"`
 	QueryCapacity           int                 `json:"query_capacity"`
@@ -110,6 +112,9 @@ type SearchObservation struct {
 	RejectedComplexity bool
 	Transliterated     bool
 	Transliterations   []SearchTransliteration
+	AutoRetry          bool
+	EffectiveQuery     string
+	DroppedTerms       []string
 }
 
 type searchQueryKey struct {
@@ -126,6 +131,7 @@ type searchCounters struct {
 	zeroResultTotal         uint64
 	rejectedComplexityTotal uint64
 	transliteratedTotal     uint64
+	autoRetryTotal          uint64
 	errorTotal              uint64
 	resultCount             map[string]uint64
 	droppedQueriesTotal     uint64
@@ -181,6 +187,9 @@ func (c *Collector) RecordSearch(observation SearchObservation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.searchMetrics.queriesTotal++
+	if observation.AutoRetry {
+		c.searchMetrics.autoRetryTotal++
+	}
 	if observation.Failed {
 		c.searchMetrics.errorTotal++
 	} else if observation.RejectedComplexity {
@@ -432,6 +441,7 @@ func copySearchMetrics(metrics searchCounters) SearchMetrics {
 		ZeroResultTotal:         metrics.zeroResultTotal,
 		RejectedComplexityTotal: metrics.rejectedComplexityTotal,
 		TransliteratedTotal:     metrics.transliteratedTotal,
+		AutoRetryTotal:          metrics.autoRetryTotal,
 		ErrorTotal:              metrics.errorTotal,
 		ResultCount:             copyMap(metrics.resultCount),
 		QueryCapacity:           SearchQueryCapacity,

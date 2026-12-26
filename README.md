@@ -130,21 +130,21 @@ Once connected, just ask your AI assistant naturally:
 - "Show me all exploit skills" → `search_security(type="skill", category="exploit")`
 
 **Get detailed knowledge**
-- "Explain the SQL injection skill in detail" → search first, then call `get_security_detail(id="absec://builtin/skill/sql-injection-methodology", depth="full")`
-- "How does nmap scanning work?" → `get_security_detail(id="absec://builtin/skill/nmap-scan")` returns methodology
+- "Explain the SQL injection skill in detail" → search first, then call `fetch_security(id="absec://builtin/skill/sql-injection-methodology", depth="full")`
+- "How does nmap scanning work?" → `fetch_security(id="absec://builtin/skill/nmap-scan")` returns methodology
 
 **Read data files**
-- "Show the top 100 passwords dictionary" → search first, then call `read_security_file(id="absec://builtin/dict/auth%2Fpassword%2Fpassword-top100.txt")`
-- "Get XSS event handler payloads" → `read_security_file(id="absec://builtin/payload/xss%2Fjs-event.txt")`
+- "Show the top 100 passwords dictionary" → search first, then call `fetch_security(id="absec://builtin/dict/auth%2Fpassword%2Fpassword-top100.txt", limit=100)`
+- "Get XSS event handler payloads" → `fetch_security(id="absec://builtin/payload/xss%2Fjs-event.txt", filter="onerror")`
 
 **Search vulnerabilities**
 - "Find critical Apache vulnerabilities" → `search_security(query="Apache", type="vuln", severity="CRITICAL")`
 - "List all middleware vulnerabilities" → `search_security(type="vuln", category="middleware")`
-- "Get the Log4j RCE vulnerability details" → search first, then call `get_security_detail(id="absec://builtin/vuln/CVE-2021-44228", depth="full")`
+- "Get the Log4j RCE vulnerability details" → search first, then call `fetch_security(id="absec://builtin/vuln/CVE-2021-44228", depth="full")`
 
-Search results include a stable `id` such as `absec://builtin/skill/sql-injection-methodology`. Prefer passing that `id` into detail or file tools because it preserves the exact source and resource. Legacy inputs such as `name`/`type` and `path`/`type` still work, but `id` avoids ambiguity when the same resource appears in multiple sources.
+Search results include a stable `id` such as `absec://builtin/skill/sql-injection-methodology`. Pass that `id` to `fetch_security` to read any resource type; the server routes by the type segment in the ID. Full-mode `get_*` tools still accept legacy `name`/`type` and `path`/`type` inputs, but stable IDs avoid ambiguity when the same resource appears in multiple sources.
 
-Example: `absec://builtin/vuln/CVE-2021-44228` and `absec://nuclei/vuln/CVE-2021-44228` can both exist. `get_security_detail(name="CVE-2021-44228", type="vuln")` cannot choose a source, while the stable ID selects the exact resource.
+Example: `absec://builtin/vuln/CVE-2021-44228` and `absec://nuclei/vuln/CVE-2021-44228` can both exist. Legacy `name`/`type` lookups cannot choose a source, while the stable ID selects the exact resource.
 
 The AI will automatically call the right MCP tools to find relevant security knowledge.
 
@@ -169,7 +169,7 @@ Every `search_security` result already carries the canonical ID:
 
 The format is `absec://{source}/{type}/{name}`. `builtin` is the AboutSecurity corpus; `team`, `nuclei` and `custom` can appear as additional sources. `{name}` is URL-encoded, so `%2F` is a literal `/` inside the name — copy it encoded.
 
-In practice, search first and pass `items[i].id` to `get_security_detail` or `read_security_file`. If a hand-written ID returns `resource id "..." not found`, go back to the search results instead of guessing another spelling.
+In practice, search first and pass `items[i].id` to `fetch_security`. If a hand-written ID returns `resource id "..." not found`, go back to the search results instead of guessing another spelling.
 
 Driving the REST API directly? `GET /api/resources?q=...&type=...` returns the internal numeric row `id` (used by the toggle and admin endpoints), not the stable ID. Build the stable ID from `source`, `type` and the URL-encoded `name`:
 
@@ -180,15 +180,16 @@ curl -s 'http://localhost:1337/api/resources?q=top100&type=dict' \
 
 ## Available MCP Tools
 
-Default mode is **lite** (3 tools). Use `--tool-mode full` for 12 per-type tools. If the AI model fails to invoke tools proactively, switch to full mode — the 12 fine-grained, domain-specific tools improve trigger rates.
+Default mode is **lite** (2 tools). Use `--tool-mode full` for 12 per-type tools. If the AI model fails to invoke tools proactively, switch to full mode — the 12 fine-grained, domain-specific tools improve trigger rates.
 
-### Lite mode (default, 3 tools)
+### Lite mode (default, 2 tools)
 
 | Tool | Description |
 |------|-------------|
-| `search_security` | Search or list every resource type (skill, dict, payload, vuln). Results include stable `id` fields. Pass type=skill, type=dict, type=payload or type=vuln to narrow: vulnerabilities dominate the corpus (665 of 1219 enabled rows here), so a cross-type search is vuln-weighted. Vuln supports severity and product filters. |
-| `get_security_detail` | Get full detail for a skill or vulnerability by stable `id` (preferred) or legacy `name` + `type` |
-| `read_security_file` | Read dictionary or payload file content by stable `id` (preferred) or legacy `path` + `type`, with line-level pagination |
+| `search_security` | Discovery: search or list every resource type (skill, dict, payload, vuln) with stable `id`s. Supports `type`, `category`, `severity`, `product`, and exact source filters `sources` / `exclude_sources` (`builtin｜team｜nuclei｜custom`; explicit `builtin` does not include `nuclei`). Lite defaults to 20 results (max 100). On `no_match`, the server deterministically tries Chinese-to-pinyin and one corpus-verified focused retry, returning `resolution.effective_query` / `dropped_terms` and `fallback_attempted` / `fallback_reason`; true gaps still return `no_match` with `retry_queries` / `retry_guidance`. |
+| `fetch_security` | Fetch any skill, vuln, dict, or payload by stable `id`; the server routes by type. Skill: `depth=metadata｜summary｜full` (default `summary`), `ref_offset` / `ref_limit` (default 3, max 20). Vuln: `depth=brief｜full` (default `brief`). Dict/payload: `offset` / `limit` (default 300 lines, max 1000), case-insensitive literal `filter` or Go RE2 `pattern` (mutually exclusive). Lite responses use a 96 KiB soft budget: oversized list/line/reference pages return `truncated: true` and `next_offset` / `next_ref_offset`; explicit `depth=full` and the 150 KB hard cap remain available. |
+
+Lite search responses report `search_version: "security-concepts-v7"`.
 
 ### Full mode (12 tools)
 
@@ -277,7 +278,7 @@ Custom resources use `source=custom` (server-enforced) and can be edited or dele
 | `ABOUTSECURITY_API_KEY` | (empty=no auth) | Bootstrap admin Bearer key: all sources (`builtin`/`nuclei`, `team`, `custom`) and write access. Empty disables auth and `GET /api/usage` |
 | `ABOUTSECURITY_API_KEYS_FILE` | `{dataDir}/runtime/api-keys.json` | Extra API keys with source/access RBAC. Missing file means no extra keys. Admin console creates and writes this file. Mount a persistent runtime volume; do not bake into the image or team zip |
 | `ABOUTSECURITY_ADMIN_KEY` | (unset) | Independent super-admin key for `/admin` only. Must not equal any MCP/REST key. Empty disables the console |
-| `ABOUTSECURITY_TOOL_MODE` | `lite` | Tool registration mode: `lite` (3 tools) or `full` (12 tools) |
+| `ABOUTSECURITY_TOOL_MODE` | `lite` | Tool registration mode: `lite` (2 tools) or `full` (12 tools) |
 | `ABOUTSECURITY_MCP_SESSION_TIMEOUT` | `30m` | Idle MCP session timeout (Go duration, minimum `1m`). `0`/`off` disables; idle sessions are closed after this period |
 | `NUCLEI_TEMPLATES_DIR` | Native: empty; official image: bundled snapshot | Path to nuclei-templates repo root, enables secondary data source |
 | `NUCLEI_MIN_SEVERITY` | `high` | Minimum severity for nuclei vulnerability import: `critical`/`high`/`medium`/`low` |

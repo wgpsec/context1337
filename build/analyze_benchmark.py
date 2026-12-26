@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze MCP benchmark logs and project 5-tool / 3-tool performance.
+"""Analyze MCP benchmark logs and project legacy / unified lite performance.
 
 Usage:
     python3 build/analyze_benchmark.py data/benchmark/calls.jsonl [annotations.yaml]
@@ -14,8 +14,8 @@ TOOL_MAP_5 = {
     "search_payload": "search_security",
     "list_skills": "list", "list_dicts": "list",
     "list_payloads": "list",
-    "get_skill": "get_security_detail", "get_dict": "read_security_file",
-    "get_payload": "read_security_file",
+    "get_skill": "fetch_security", "get_dict": "fetch_security",
+    "get_payload": "fetch_security",
 }
 
 TOOL_MAP_3 = {
@@ -23,8 +23,8 @@ TOOL_MAP_3 = {
     "search_payload": "search_security",
     "list_skills": "search_security", "list_dicts": "search_security",
     "list_payloads": "search_security",
-    "get_skill": "get_security_detail", "get_dict": "read_security_file",
-    "get_payload": "read_security_file",
+    "get_skill": "fetch_security", "get_dict": "fetch_security",
+    "get_payload": "fetch_security",
 }
 
 MERGE_WINDOW_SEC = 30
@@ -127,7 +127,7 @@ def analyze_scenario(name, calls):
     print(f"  total_response_bytes: {total_bytes}")
     print(f"  tools_used:           {', '.join(tools_used)}")
     print(f"\nProjected (5 tools):    {proj5} calls ({pct5:+.0f}%)")
-    print(f"Projected (3 tools):    {proj3} calls ({pct3:+.0f}%)")
+    print(f"Projected (2 tools):    {proj3} calls ({pct3:+.0f}%)")
 
     return {
         "total": total, "search": len(search_calls), "get": len(get_calls),
@@ -148,7 +148,7 @@ def print_summary(scenarios):
 
     avg = lambda key: sum(s[key] for s in scenarios.values()) / n
 
-    print(f"\n{'':24s} {'12-tool':>10s} {'5-tool':>10s} {'3-tool':>10s}")
+    print(f"\n{'':24s} {'12-tool':>10s} {'legacy':>10s} {'2-tool':>10s}")
     print(f"  {'avg_total_calls':22s} {avg('total'):10.1f} {avg('proj5'):10.1f} {avg('proj3'):10.1f}")
     print(f"  {'avg_search_calls':22s} {avg('search'):10.1f} {'—':>10s} {'—':>10s}")
     print(f"  {'avg_redundant':22s} {avg('redundant'):10.1f} {'0':>10s} {'0':>10s}")

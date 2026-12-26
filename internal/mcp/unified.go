@@ -184,13 +184,15 @@ func diversifyByType(results []search.SearchResult) []search.SearchResult {
 // --- search ---
 
 type SearchInput struct {
-	Query    string `json:"query,omitempty"    jsonschema:"Search keywords (omit to list all)"`
-	Type     string `json:"type,omitempty"     jsonschema:"Filter by type: skill|dict|payload|vuln (omit to search every type; vulnerabilities dominate the corpus, so name a type to narrow)"`
-	Category string `json:"category,omitempty" jsonschema:"Filter by category"`
-	Severity string `json:"severity,omitempty" jsonschema:"Filter by severity (vuln only): CRITICAL|HIGH|MEDIUM|LOW"`
-	Product  string `json:"product,omitempty"  jsonschema:"Filter by product name (vuln only)"`
-	Offset   int    `json:"offset,omitempty"   jsonschema:"Pagination offset (default 0)"`
-	Limit    int    `json:"limit,omitempty"    jsonschema:"Max results to return (default 10; 50 when type=vuln). Increase only when the caller explicitly needs more."`
+	Query          string   `json:"query,omitempty"    jsonschema:"Search keywords (omit to list all)"`
+	Type           string   `json:"type,omitempty"     jsonschema:"Filter by type: skill|dict|payload|vuln (omit to search every type; vulnerabilities dominate the corpus, so name a type to narrow)"`
+	Category       string   `json:"category,omitempty" jsonschema:"Filter by category"`
+	Severity       string   `json:"severity,omitempty" jsonschema:"Filter by severity (vuln only): CRITICAL|HIGH|MEDIUM|LOW"`
+	Product        string   `json:"product,omitempty"  jsonschema:"Filter by product name (vuln only)"`
+	Sources        []string `json:"sources,omitempty"  jsonschema:"Only search these sources: builtin|team|nuclei|custom (exact source match; builtin does not implicitly include nuclei)"`
+	ExcludeSources []string `json:"exclude_sources,omitempty" jsonschema:"Exclude these sources: builtin|team|nuclei|custom"`
+	Offset         int      `json:"offset,omitempty"   jsonschema:"Pagination offset (default 0)"`
+	Limit          int      `json:"limit,omitempty"    jsonschema:"Max results to return (default 20, max 100)"`
 }
 
 type ResourceSummary struct {
@@ -221,6 +223,10 @@ type SearchResult struct {
 	Resolution          *SearchResolution  `json:"resolution,omitempty"`
 	AttemptedStrategies []string           `json:"attempted_strategies,omitempty"`
 	RetryGuidance       []SearchGuidance   `json:"retry_guidance,omitempty"`
+	FallbackAttempted   bool               `json:"fallback_attempted,omitempty"`
+	FallbackReason      string             `json:"fallback_reason,omitempty"`
+	Truncated           bool               `json:"truncated,omitempty"`
+	NextOffset          int                `json:"next_offset,omitempty"`
 }
 
 type SearchGuidance struct {
@@ -238,6 +244,7 @@ type SearchResolution struct {
 	OriginalQuery    string                  `json:"original_query"`
 	EffectiveQuery   string                  `json:"effective_query"`
 	Transliterations []SearchTransliteration `json:"transliterations"`
+	DroppedTerms     []string                `json:"dropped_terms,omitempty"`
 	Reason           string                  `json:"reason"`
 }
 
@@ -301,7 +308,16 @@ func searchHint(in SearchInput, filterFreeHits, typeFreeHits int) string {
 	return fmt.Sprintf("no results for %q; try broader or alternative keywords", in.Query)
 }
 
-func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult, err error) {
+// Search is the shared core search used by full-mode adapters and direct
+// callers. It preserves the pre-lite deterministic behavior (exact + pinyin
+// fallback, then no_match retry suggestions) without executing focused retries.
+func (s *Service) Search(ctx context.Context, in SearchInput) (*SearchResult, error) {
+	return s.search(ctx, in, false)
+}
+
+// search runs the core query pipeline. The lite search_security wrapper opts
+// into the single automatic corpus-verified focused retry.
+func (s *Service) search(ctx context.Context, in SearchInput, autoFocusedRetry bool) (out *SearchResult, err error) {
 	in.Type = strings.ToLower(strings.TrimSpace(in.Type))
 	if in.Offset < 0 {
 		in.Offset = 0
@@ -313,21 +329,33 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 			return nil, fmt.Errorf("type must be skill|dict|payload|vuln")
 		}
 	}
+	effectiveSources, denyAllSources, err := effectiveSearchSources(auth.FromContext(ctx), in.Sources, in.ExcludeSources)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(in.Query) != "" {
 		defer func() {
 			resultCount := 0
 			rejectedComplexity := false
 			transliterated := false
 			var transliterations []usage.SearchTransliteration
+			autoRetry := false
+			effectiveQuery := ""
+			var droppedTerms []string
 			if out != nil {
 				resultCount = out.Total
 				rejectedComplexity = out.Status == "query_too_complex"
 				transliterated = out.Resolution != nil && out.Resolution.Mode == "transliterated"
+				autoRetry = out.Resolution != nil && out.Resolution.Mode == "focused_retry"
 				if transliterated {
 					transliterations = make([]usage.SearchTransliteration, len(out.Resolution.Transliterations))
 					for index, mapping := range out.Resolution.Transliterations {
 						transliterations[index] = usage.SearchTransliteration{From: mapping.From, To: mapping.To}
 					}
+				}
+				if out.Resolution != nil {
+					effectiveQuery = out.Resolution.EffectiveQuery
+					droppedTerms = append([]string(nil), out.Resolution.DroppedTerms...)
 				}
 			}
 			s.Usage.RecordSearch(usage.SearchObservation{
@@ -341,6 +369,9 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 				RejectedComplexity: rejectedComplexity,
 				Transliterated:     transliterated,
 				Transliterations:   transliterations,
+				AutoRetry:          autoRetry,
+				EffectiveQuery:     effectiveQuery,
+				DroppedTerms:       droppedTerms,
 			})
 		}()
 	}
@@ -350,6 +381,17 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 		} else {
 			in.Limit = 10
 		}
+	}
+	if denyAllSources {
+		return &SearchResult{
+			SearchVersion:       search.SearchContractVersion,
+			Status:              "no_match",
+			Offset:              in.Offset,
+			Limit:               in.Limit,
+			Items:               []ResourceSummary{},
+			Hint:                "no sources available after applying sources/exclude_sources",
+			AttemptedStrategies: []string{"exact"},
+		}, nil
 	}
 
 	// Non-empty query -> FTS5 search
@@ -370,7 +412,7 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 		window := rankedCandidateLimit
 		results, _, fallback, err := search.SearchWithFallback(s.DB, search.SearchQuery{
 			Query: in.Query, Type: in.Type, Category: in.Category,
-			Sources:  auth.FromContext(ctx).Sources,
+			Sources:  effectiveSources,
 			Severity: in.Severity, Product: in.Product,
 			// Pagination stays on the exact result set. The fallback rewrites the
 			// query, so letting it run on a later page would swap the whole result
@@ -444,6 +486,8 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 					Transliterations: mappings, Reason: "chinese_context_transliteration",
 				},
 				AttemptedStrategies: []string{"exact", "pinyin"},
+				FallbackAttempted:   true,
+				FallbackReason:      "chinese_context_transliteration",
 			}, nil
 		}
 		page, total := present(results)
@@ -457,7 +501,7 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 			// A query that fails only because a vulnerability filter excluded
 			// every match needs different guidance from one that cannot reach the
 			// corpus at all; measure the filtered-out case before blaming type.
-			sources := auth.FromContext(ctx).Sources
+			sources := effectiveSources
 			filterFreeHits := 0
 			typeFreeHits := 0
 			if in.Severity != "" || in.Product != "" {
@@ -519,6 +563,52 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 						out.Hint += fmt.Sprintf(" (dropped: %s)", strings.Join(retries[0].DroppedTerms, ", "))
 					}
 				}
+				if autoFocusedRetry && len(retries) > 0 && in.Offset == 0 {
+					retry := retries[0]
+					retryResults, _, retryErr := search.Search(s.DB, search.SearchQuery{
+						Query: retry.Query, Type: in.Type, Category: in.Category,
+						Sources: effectiveSources, Severity: in.Severity, Product: in.Product,
+						Limit: window, SkipFallback: true,
+					})
+					if retryErr == nil {
+						page, rankedTotal := present(retryResults)
+						if rankedTotal > 0 || len(page) > 0 {
+							strategies := []string{"exact"}
+							if fallback.Attempted {
+								strategies = append(strategies, "pinyin")
+							}
+							strategies = append(strategies, "focused_retry")
+							dropped := append([]string(nil), retry.DroppedTerms...)
+							hint := fmt.Sprintf(
+								"Exact query returned no results. Automatically retried with focused query %q",
+								retry.Query,
+							)
+							if len(dropped) > 0 {
+								hint += fmt.Sprintf(" (dropped: %s)", strings.Join(dropped, ", "))
+							}
+							hint += "."
+							return &SearchResult{
+								SearchVersion: search.SearchContractVersion,
+								Status:        "matched",
+								Total:         rankedTotal,
+								Offset:        in.Offset,
+								Limit:         in.Limit,
+								Items:         summarize(page),
+								Hint:          hint,
+								Resolution: &SearchResolution{
+									Mode:           "focused_retry",
+									OriginalQuery:  in.Query,
+									EffectiveQuery: retry.Query,
+									DroppedTerms:   dropped,
+									Reason:         "focused_query_auto_retry",
+								},
+								AttemptedStrategies: strategies,
+								FallbackAttempted:   true,
+								FallbackReason:      "focused_query_auto_retry",
+							}, nil
+						}
+					}
+				}
 			}
 		}
 		return out, nil
@@ -527,7 +617,7 @@ func (s *Service) Search(ctx context.Context, in SearchInput) (out *SearchResult
 	// Empty query -> list
 	result, err := search.ListByType(s.DB, search.ListQuery{
 		Type: in.Type, Category: in.Category,
-		Sources:  auth.FromContext(ctx).Sources,
+		Sources:  effectiveSources,
 		Severity: in.Severity, Product: in.Product,
 		Offset: in.Offset, Limit: in.Limit,
 	})
@@ -584,7 +674,7 @@ func (s *Service) resolveGetResource(ctx context.Context, in GetInput) (*search.
 			return nil, fmt.Errorf("id or name is required")
 		}
 		if in.Type != "skill" && in.Type != "vuln" {
-			return nil, fmt.Errorf("type must be skill or vuln (use read_security_file for dict/payload)")
+			return nil, fmt.Errorf("type must be skill or vuln (use fetch_security for dict/payload)")
 		}
 
 		r, err := search.GetByNameInSources(s.DB, in.Type, in.Name, auth.FromContext(ctx).Sources)
@@ -605,7 +695,7 @@ func (s *Service) resolveGetResource(ctx context.Context, in GetInput) (*search.
 		return nil, err
 	}
 	if idType != "skill" && idType != "vuln" {
-		return nil, fmt.Errorf("resource ID %q refers to type %s; use read_security_file for dict/payload", in.ID, idType)
+		return nil, fmt.Errorf("resource ID %q refers to type %s; use fetch_security for dict/payload", in.ID, idType)
 	}
 
 	r, err := search.GetByStableID(s.DB, in.ID)

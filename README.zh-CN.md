@@ -132,22 +132,22 @@ claude mcp add aboutsecurity --transport http --header "Authorization: Bearer yo
 - "有哪些漏洞利用技能？" → `search_security(type="skill", category="exploit")`
 
 **获取详细知识**
-- "详细讲解 SQL 注入攻击技术" → 先搜索，再调用 `get_security_detail(id="absec://builtin/skill/sql-injection-methodology", depth="full")` 获取参考资料
-- "nmap 扫描怎么做？" → `get_security_detail(id="absec://builtin/skill/nmap-scan")` 返回方法论
+- "详细讲解 SQL 注入攻击技术" → 先搜索，再调用 `fetch_security(id="absec://builtin/skill/sql-injection-methodology", depth="full")` 获取参考资料
+- "nmap 扫描怎么做？" → `fetch_security(id="absec://builtin/skill/nmap-scan")` 返回方法论
 - "jenkins 的后渗透手段有哪些" → `search_security(query="jenkins")` 返回 Jenkins 相关漏洞与利用技能
 
 **读取数据文件**
-- "给我常见弱口令字典前 100 行" → 先搜索，再调用 `read_security_file(id="absec://builtin/dict/auth%2Fpassword%2Fpassword-top100.txt")`
-- "XSS 事件触发的 payload 有哪些？" → `read_security_file(id="absec://builtin/payload/xss%2Fjs-event.txt")`
+- "给我常见弱口令字典前 100 行" → 先搜索，再调用 `fetch_security(id="absec://builtin/dict/auth%2Fpassword%2Fpassword-top100.txt", limit=100)`
+- "XSS 事件触发的 payload 有哪些？" → `fetch_security(id="absec://builtin/payload/xss%2Fjs-event.txt", filter="onerror")`
 
 **搜索漏洞**
 - "查找 Apache 高危漏洞" → `search_security(query="Apache", type="vuln", severity="CRITICAL")`
 - "列出所有中间件漏洞" → `search_security(type="vuln", category="middleware")`
-- "获取 Log4j RCE 漏洞详情" → 先搜索，再调用 `get_security_detail(id="absec://builtin/vuln/CVE-2021-44228", depth="full")`
+- "获取 Log4j RCE 漏洞详情" → 先搜索，再调用 `fetch_security(id="absec://builtin/vuln/CVE-2021-44228", depth="full")`
 
-搜索结果会返回稳定 `id`，例如 `absec://builtin/skill/sql-injection-methodology`。推荐把这个 `id` 传给详情或文件读取工具，因为它保留了明确的数据源和资源身份。旧参数 `name`/`type`、`path`/`type` 仍然兼容，但当多个数据源存在同名资源时，`id` 可以避免歧义。
+搜索结果会返回稳定 `id`，例如 `absec://builtin/skill/sql-injection-methodology`。把这个 `id` 传给 `fetch_security` 即可读取任意类型资源，服务端会根据 ID 中的类型自动路由。full 模式的 `get_*` 工具仍兼容旧参数 `name`/`type`、`path`/`type`，但多个数据源存在同名资源时，稳定 ID 可以避免歧义。
 
-例如 `absec://builtin/vuln/CVE-2021-44228` 和 `absec://nuclei/vuln/CVE-2021-44228` 可以同时存在。`get_security_detail(name="CVE-2021-44228", type="vuln")` 无法指定来源，而稳定 ID 可以精确选择目标资源。
+例如 `absec://builtin/vuln/CVE-2021-44228` 和 `absec://nuclei/vuln/CVE-2021-44228` 可以同时存在。旧参数 `name`/`type` 无法指定来源，而稳定 ID 可以精确选择目标资源。
 
 AI 会自动调用正确的 MCP 工具来查找相关安全知识。
 
@@ -172,7 +172,7 @@ AI 会自动调用正确的 MCP 工具来查找相关安全知识。
 
 ID 格式是 `absec://{source}/{type}/{name}`：`builtin` 是 AboutSecurity 主库，另外还可能出现 `team`、`nuclei`、`custom` 数据源。`{name}` 经过 URL 编码，名字里的 `/` 会写成 `%2F`，复制时保持编码即可。
 
-实际用法是「先搜再取」：把 `items[i].id` 传给 `get_security_detail` 或 `read_security_file`。如果手写的 ID 返回 `resource id "..." not found`，回到搜索结果，不要靠猜拼写。
+实际用法是「先搜再取」：把 `items[i].id` 传给 `fetch_security`。如果手写的 ID 返回 `resource id "..." not found`，回到搜索结果，不要靠猜拼写。
 
 直接走 REST 的话要注意：`GET /api/resources?q=...&type=...` 返回的 `id` 是内部行号（整数，供启停和管理接口使用），不是稳定 ID；稳定 ID 需要由 `source`、`type` 和 URL 编码后的 `name` 拼出来：
 
@@ -183,15 +183,16 @@ curl -s 'http://localhost:1337/api/resources?q=top100&type=dict' \
 
 ## 可用 MCP 工具
 
-默认为 **精简模式**（3 个工具）。使用 `--tool-mode full` 启用 12 个分类工具。如果 AI 模型未能主动调用工具，可切换到 full 模式，提供更细粒度的 12 个专用工具以提升触发率。
+默认为 **精简模式**（2 个工具）。使用 `--tool-mode full` 启用 12 个分类工具。如果 AI 模型未能主动调用工具，可切换到 full 模式，提供更细粒度的 12 个专用工具以提升触发率。
 
-### 精简模式（默认，3 个工具）
+### 精简模式（默认，2 个工具）
 
 | 工具 | 说明 |
 |------|------|
-| `search_security` | 搜索或列出所有资源类型（skill、dict、payload、vuln），结果包含稳定 `id`。要收窄就显式指定 type=skill / dict / payload / vuln：漏洞占语料多数（此处 1219 条启用资源中 665 条是漏洞），因此交叉类型搜索天然偏漏洞。漏洞支持 severity 和 product 过滤 |
-| `get_security_detail` | 通过稳定 `id`（推荐）或旧参数 `name` + `type` 获取 skill / vuln 详情 |
-| `read_security_file` | 通过稳定 `id`（推荐）或旧参数 `path` + `type` 按行分页读取字典或 payload 文件内容 |
+| `search_security` | 发现层：搜索或列出所有资源类型（skill、dict、payload、vuln），结果包含稳定 `id`。支持 `type`、`category`、`severity`、`product`，以及精确来源过滤 `sources` / `exclude_sources`（`builtin｜team｜nuclei｜custom`；显式 `builtin` 不包含 `nuclei`）。lite 默认返回 20 条（最多 100）。`no_match` 时服务端按确定性顺序尝试中文拼音和最多一次语料验证的 focused retry，返回 `resolution.effective_query` / `dropped_terms` 以及 `fallback_attempted` / `fallback_reason`；真实语料缺口仍返回 `no_match` 和 `retry_queries` / `retry_guidance`。 |
+| `fetch_security` | 按稳定 `id` 读取任意 skill / vuln / dict / payload，服务端按类型自动路由。skill：`depth=metadata｜summary｜full`（默认 `summary`），`ref_offset` / `ref_limit`（默认 3，最大 20）。vuln：`depth=brief｜full`（默认 `brief`）。dict/payload：`offset` / `limit`（默认 300 行，最大 1000），支持大小写不敏感字面 `filter` 或 Go RE2 `pattern`（互斥）。lite 响应使用 96 KiB 软预算：超大的列表/行/引用页会返回 `truncated: true` 与 `next_offset` / `next_ref_offset`；仍保留显式 `depth=full` 与 150 KB 硬上限。 |
+
+lite 搜索响应会返回 `search_version: "security-concepts-v7"`。
 
 ### 完整模式（12 个工具）
 
@@ -282,7 +283,7 @@ curl -X POST http://localhost:1337/api/resources \
 | `ABOUTSECURITY_API_KEY` | （空=无认证） | 引导管理员密钥：可见全部 source（`builtin`/`nuclei`、`team`、`custom`）且可写。为空时关闭认证和 `GET /api/usage` |
 | `ABOUTSECURITY_API_KEYS_FILE` | `{dataDir}/runtime/api-keys.json` | 额外 API 密钥 JSON，按 source/access 授权。文件不存在表示没有额外密钥。管理台会创建并写入此文件。需要挂持久化 runtime 卷，不要打进镜像或 team zip |
 | `ABOUTSECURITY_ADMIN_KEY` | （未设置） | 仅用于 `/admin` 的独立超管密钥，不能与任何 MCP/REST 密钥相同。为空则关闭管理台 |
-| `ABOUTSECURITY_TOOL_MODE` | `lite` | 工具注册模式：`lite`（3 个工具）或 `full`（12 个工具） |
+| `ABOUTSECURITY_TOOL_MODE` | `lite` | 工具注册模式：`lite`（2 个工具）或 `full`（12 个工具） |
 | `NUCLEI_TEMPLATES_DIR` | 原生运行为空；官方镜像为内置快照路径 | nuclei-templates 仓库根目录，启用第二数据源 |
 | `NUCLEI_MIN_SEVERITY` | `high` | nuclei 漏洞模板最低导入级别：`critical`/`high`/`medium`/`low` |
 

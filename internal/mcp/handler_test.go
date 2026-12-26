@@ -59,7 +59,7 @@ func TestNewMCPServerRecordsSearchQueriesAndZeroResults(t *testing.T) {
 		t.Fatalf("matched search returned MCP error: %#v", matchedResult.Content)
 	}
 	errorResult, err := session.CallTool(ctx, &gomcp.CallToolParams{
-		Name:      "get_security_detail",
+		Name:      "fetch_security",
 		Arguments: map[string]any{"id": "absec://builtin/skill/missing-sensitive-resource"},
 	})
 	if err != nil {
@@ -70,8 +70,8 @@ func TestNewMCPServerRecordsSearchQueriesAndZeroResults(t *testing.T) {
 	}
 
 	snapshot := collector.Snapshot()
-	if snapshot.Tools.CallsTotal != 3 || snapshot.Tools.CallsByName["search_security"] != 2 || snapshot.Tools.CallsByName["get_security_detail"] != 1 {
-		t.Errorf("tool metrics = %#v, want two searches and one detail call", snapshot.Tools)
+	if snapshot.Tools.CallsTotal != 3 || snapshot.Tools.CallsByName["search_security"] != 2 || snapshot.Tools.CallsByName["fetch_security"] != 1 {
+		t.Errorf("tool metrics = %#v, want two searches and one fetch call", snapshot.Tools)
 	}
 	if snapshot.Tools.CallsByStatus["success"] != 2 || snapshot.Tools.CallsByStatus["error"] != 1 {
 		t.Errorf("tool statuses = %#v, want two successes and one error", snapshot.Tools.CallsByStatus)

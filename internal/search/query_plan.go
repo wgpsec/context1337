@@ -25,7 +25,10 @@ const (
 // the only thing that makes the change attributable in production: pojun records
 // it per knowledge resolution, so hit rate before and after can be separated
 // without guessing from dates.
-const SearchContractVersion = "security-concepts-v6"
+//
+// Bumped to v7 when lite search added exact source filters and automatic
+// focused-query fallback with explicit resolution/fallback metadata.
+const SearchContractVersion = "security-concepts-v7"
 
 type SecurityConcept struct {
 	ID      string

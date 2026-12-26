@@ -103,6 +103,29 @@ func TestCollectorCountsTransliteratedMatchesWithoutZeroResult(t *testing.T) {
 	}
 }
 
+func TestCollectorRecordsFetchSecurityAndAutoRetry(t *testing.T) {
+	collector := NewCollector()
+	collector.RecordTool("fetch_security", true, 5*time.Millisecond, 1024)
+	collector.RecordSearch(SearchObservation{
+		Query: "sql注入 怎么 利用", ResourceType: "skill", ResultCount: 1,
+		AutoRetry: true, EffectiveQuery: "sql注入", DroppedTerms: []string{"怎么", "利用"},
+	})
+
+	snapshot := collector.Snapshot()
+	if snapshot.Tools.CallsByName["fetch_security"] != 1 {
+		t.Fatalf("fetch_security calls = %d, want 1", snapshot.Tools.CallsByName["fetch_security"])
+	}
+	if _, ok := snapshot.Tools.CallsByName["get_security_detail"]; !ok {
+		t.Fatal("legacy /api/usage key get_security_detail was removed")
+	}
+	if snapshot.Search.AutoRetryTotal != 1 {
+		t.Fatalf("auto_retry_total = %d, want 1", snapshot.Search.AutoRetryTotal)
+	}
+	if snapshot.Search.MatchedTotal != 1 || snapshot.Search.ZeroResultTotal != 0 {
+		t.Fatalf("search totals = %#v, want matched=1 zero=0", snapshot.Search)
+	}
+}
+
 func TestCollectorBoundsDistinctSearchQueriesAndReportsDrops(t *testing.T) {
 	collector := NewCollector()
 	for i := 0; i <= SearchQueryCapacity; i++ {

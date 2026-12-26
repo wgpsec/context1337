@@ -25,7 +25,7 @@ var BenchLogger *benchlog.Logger
 type ToolMode string
 
 const (
-	// ToolModeLite registers the 3 core tools (search, detail, file).
+	// ToolModeLite registers the 2 lite tools (search and unified fetch).
 	ToolModeLite ToolMode = "lite"
 	// ToolModeFull registers the 12 per-type tools (search/list/get per resource type).
 	ToolModeFull ToolMode = "full"
@@ -44,7 +44,7 @@ func NewService(db *sql.DB, dataDir string, collectors ...*usage.Collector) *Ser
 // The mode parameter sets the default tool mode when the X-Tool-Mode
 // request header is absent. Clients can override per-request:
 //   - "full"  → 12 per-type tools
-//   - "lite"  → 3 core tools
+//   - "lite"  → 2 tools (search_security, fetch_security)
 //
 // sessionTimeout closes an idle MCP session after that duration; pass 0 to
 // keep the SDK default of never expiring sessions.
@@ -64,7 +64,7 @@ Resources: skills (attack methodologies), dicts (wordlists), payloads (attack pa
 		Name:    "aboutsecurity",
 		Version: buildinfo.Version,
 	}, &gomcp.ServerOptions{
-		Instructions: baseInstructions + "\nWorkflow: search_security to find resources → get_security_detail for skills/vulns → read_security_file for dicts/payloads.",
+		Instructions: baseInstructions + "\nWorkflow: search_security to find resources → fetch_security by stable id for skills, vulns, dicts, and payloads.",
 	})
 	registerLiteTools(liteServer, svc)
 
@@ -111,25 +111,21 @@ Resources: skills (attack methodologies), dicts (wordlists), payloads (attack pa
 	return collector.WrapMCP(handler)
 }
 
-// registerLiteTools registers the 3 core tools: search, detail, and file read.
+// registerLiteTools registers the 2 lite tools: search and unified fetch.
 func registerLiteTools(server *gomcp.Server, svc *Service) {
 	gomcp.AddTool(server, &gomcp.Tool{
 		Name:        "search_security",
-		Description: "Search the AboutSecurity penetration testing knowledge base. Covers: exploit techniques (SQL injection, XSS, SSRF, RCE...), password/bruteforce wordlists, and attack payloads. IMPORTANT: use space-separated keywords, NOT natural language sentences. Good: \"域控 持久化\", \"file upload webshell\", \"提权 linux\", \"应急响应\". Bad: \"拿到域管后怎么维持权限\". Vulnerabilities are included by default; pass type=skill|dict|payload to narrow. For no_match, read retry_queries before retrying: each entry is a narrower query that was measured against this knowledge base and confirmed to return rows, and dropped_terms lists the words it had to leave out, so a term you meant may need adding back. Also inspect attempted_strategies and retry_guidance; the service may already have tried deterministic Chinese-to-pinyin transliteration. Returns ranked results with stable IDs for follow-up get/read calls.",
+		Description: "Search the AboutSecurity penetration testing knowledge base. Covers exploit techniques, wordlists, payloads, and vulnerabilities. Use space-separated keywords; vulnerabilities are included by default, pass type=skill|dict|payload|vuln to narrow, and sources/exclude_sources to filter by corpus source. On no_match the server deterministically tries pinyin and one corpus-verified focused retry, returning resolution.effective_query and dropped_terms when it succeeds; otherwise inspect retry_queries/retry_guidance. Returns ranked results with stable absec:// IDs for follow-up fetch_security calls.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
-	}, wrapHandler(svc.Search))
+	}, wrapHandler(func(ctx context.Context, in SearchInput) (*SearchResult, error) {
+		return svc.searchSecurityLite(ctx, in)
+	}))
 
 	gomcp.AddTool(server, &gomcp.Tool{
-		Name:        "get_security_detail",
-		Description: "Get detailed penetration testing knowledge for a skill or vulnerability by stable ID (preferred) or name (legacy). ALWAYS use this tool instead of reading files directly — it handles pagination automatically. For skills with many references, depth=full returns paginated references: use ref_offset (default 0) and ref_limit (default 3) to page through them. The response includes ref_total showing the total number of references available. Start with depth=summary to get the skill body, then use depth=full with ref_offset/ref_limit to fetch specific references as needed. Returns full content including body (skill), or vulnerability details with severity/product/PoC (vuln).",
+		Name:        "fetch_security",
+		Description: "Fetch any security resource by its stable absec:// ID; the server routes skill/vuln/dict/payload automatically. Skill: depth=metadata|summary|full (default summary), ref_offset/ref_limit page references (default 3, max 20). Vuln: depth=brief|full (default brief). Dict/payload: offset/limit lines or matches (default 300, max 1000), optional case-insensitive filter or Go RE2 pattern (mutually exclusive). Responses over the lite soft budget are trimmed with truncated=true and next_offset/next_ref_offset.",
 		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
-	}, wrapHandler(svc.Get))
-
-	gomcp.AddTool(server, &gomcp.Tool{
-		Name:        "read_security_file",
-		Description: "Read security dictionary (wordlists/passwords) or attack payload file content with line-level pagination. Use after search_security to read file data by stable ID (preferred) or path (legacy). Returns file content with total_lines count.",
-		Annotations: &gomcp.ToolAnnotations{ReadOnlyHint: true},
-	}, wrapHandler(svc.GetFile))
+	}, wrapHandler(svc.Fetch))
 }
 
 // maxResponseBytes is the safety limit for MCP tool responses.

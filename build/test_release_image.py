@@ -305,8 +305,8 @@ class ReleaseImageContractTest(unittest.TestCase):
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "get_security_detail",
-                    "arguments": {"id": stable_id, "type": "vuln", "depth": "full"},
+                    "name": "fetch_security",
+                    "arguments": {"id": stable_id, "depth": "full"},
                 },
             },
             session_id,
@@ -315,13 +315,13 @@ class ReleaseImageContractTest(unittest.TestCase):
         self.assertIn("# Nuclei Template", json.dumps(detail))
         self.assertIn("```yaml", json.dumps(detail))
 
-    def test_release_reports_version_and_security_concepts_v6(self):
+    def test_release_reports_version_and_security_concepts_v7(self):
         initialize, result = self._search_security("360", "vuln")
 
         self.assertEqual(
             initialize["result"]["serverInfo"]["version"], _source_version()
         )
-        self.assertEqual(result["search_version"], "security-concepts-v6")
+        self.assertEqual(result["search_version"], "security-concepts-v7")
 
     def test_vuln_filters_accept_any_case_and_across_source_spellings(self):
         _, result = self._search_security("weblogic", "vuln", product="WebLogic")
@@ -334,7 +334,7 @@ class ReleaseImageContractTest(unittest.TestCase):
 
     def test_negative_ref_offset_is_clamped(self):
         result = self._call_tool(
-            "get_security_detail",
+            "fetch_security",
             {
                 "id": "absec://builtin/skill/ad-domain-attack",
                 "depth": "full",
@@ -347,7 +347,7 @@ class ReleaseImageContractTest(unittest.TestCase):
 
     def test_read_file_offset_beyond_end_reports_zero_lines(self):
         result = self._call_tool(
-            "read_security_file",
+            "fetch_security",
             {
                 "id": "absec://builtin/dict/auth%2Fpassword%2Fpassword-top100.txt",
                 "offset": 999999,
@@ -388,7 +388,7 @@ class ReleaseImageContractTest(unittest.TestCase):
 
     def test_overconstrained_pinyin_query_returns_guidance_without_dropping_terms(self):
         _, result = self._search_security(
-            "getsimilarlist 360 天擎 sqli", "vuln"
+            "zzzznothing 天擎 qqqqnothing wwwwnothing yyyynothing", "vuln"
         )
 
         self.assertEqual(result["status"], "no_match", result)
